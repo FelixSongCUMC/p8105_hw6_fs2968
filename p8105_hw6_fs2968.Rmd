@@ -1,0 +1,281 @@
+---
+title: "p8105_hw6_fs2968"
+output: github_document
+date: "2026-11-28"
+---
+# Problem 1
+
+Importing the necessary Libraries 
+
+```{r message = FALSE, warning = FALSE}
+library(tidyverse)
+library(rvest)
+library(httr)
+library(modelr)
+library(mgcv)
+```
+
+
+Using the `download.file` function, we can read in our data from the public github address and then use our `read_csv` function to read in the data.
+
+```{r}
+crime_data = 
+  read_csv(
+    "data/homicide-data.csv",
+    na = c("NA", ".", ""), 
+    show_col_types = FALSE) |> 
+  janitor::clean_names() |> 
+  mutate(
+    city_state = paste(city, state, sep = ", "),
+    solved = str_detect(disposition, "Closed"),
+    victim_age = as.numeric(victim_age)
+  ) |> 
+  filter(!(city_state %in% c("Dallas, TX", "Phoenix, AZ", "Kansas City, MO", "Tulsa, AL")), victim_race %in% c("White", "Black"))
+  
+
+```
+
+
+We've now created our dataset, excluding Dallas, Tx; Phoenix, AZ; Kansas City, MO because they do not report victim race and Tulsa, AL because it includes data entry errors. We additionally filtered for victim race to only include white and black and converted victim age to a nunmeric variable. Now, for the city of Baltimore, MD, we can use the `glm` function to fit a logistic regression with resolved vs unresolved as the outcome and victim age, sex and race as predictors.
+
+```{r}
+fit_logistic = crime_data |> 
+  filter(city_state == "Baltimore, MD") |> 
+  glm(solved ~ victim_age + victim_sex + victim_race, data = _, family=binomial())
+
+
+fit_logistic |> 
+  broom::tidy(conf.int = TRUE) |> 
+  mutate(
+    OR = exp(estimate),
+    OR_low = exp(conf.low),
+    OR_high = exp(conf.high)
+    ) |>
+  filter(term == "victim_sexMale") |> 
+  select(term, OR, OR_low, OR_high, p.value) |> 
+  knitr::kable(digits = 3) 
+
+```
+
+Now we can run `glm` for each city and compare the results for the adjusted Odds Ratio for solving homicides between Male and Female victims. 
+
+```{r}
+fit_logistic_city = crime_data |> 
+  nest(data = -city_state) |> 
+  mutate(
+    models = map(data, \(df) glm(solved ~ victim_age + victim_sex + victim_race, data = df, family=binomial())),
+    output = map(models, \(mod) broom::tidy(mod, conf.int = TRUE))
+  ) |> 
+  unnest(output) |> 
+  mutate(
+    OR = exp(estimate),
+    OR_low = exp(conf.low),
+    OR_high = exp(conf.high)
+  ) |> 
+  filter(term == "victim_sexMale") |> 
+  select(city_state, OR, OR_low, OR_high, p.value)
+
+fit_logistic_city |> 
+  arrange(OR) |> 
+  knitr::kable(digits = 3)
+  
+  
+```
+
+
+We can additionally plot the OR, with the confidence interval as our error bars, in order of OR.
+
+```{r}
+fit_logistic_city |> 
+  mutate(city_state = fct_reorder(city_state, OR)) |> 
+  ggplot(aes(x = city_state, y = OR)) +
+  geom_point() +
+  geom_errorbar(aes(ymin = OR_low, ymax = OR_high), width = 0.5)+
+  theme(axis.text.x = element_text(angle = 90, hjust=1)) +
+  labs(
+    title = "Adjusted Odds Ratios for Solving Homicides, compared Male and Females",
+    x = "City, State",
+    y = "Adjusted Odds Ratio (95% confidence interval)"
+  )
+```
+
+As we can see in the plot, cities like New York, NY, Long Beach, CA, and Denver, CO have a low odds ratio and thus means that male homicide cases are often less solved than female homicide cases, while cities like Stockton, CA, Minneapolis, MN, and Fresno, CA, have the highest odds ratios and the only ones above 1, meaning that male honocide cases are more likely to be solved than female homicide cases.
+
+
+# Problem 2
+
+We first import our Central Park weather dataset: 
+
+```{r}
+library(p8105.datasets)
+data("weather_df")
+```
+
+
+We generate our simple linear regression with tmax as the response variable and tmin and prcp as the predictors, and we are interested in estimating $\hat{r^2}$ and $\frac{\hat{\beta_1}}{\hat{\beta_2}}$, using 5000 bootstrapped samples.
+
+```{r}
+n = 5000
+
+fit_weather = weather_df |> 
+  filter(name == "CentralPark_NY") |> 
+  modelr::bootstrap(n) |> 
+  mutate(
+    model_fits = map(strap, \(df) lm(tmax ~ tmin + prcp, data = df)),
+    glance_output = map(model_fits, broom::glance),
+    tidy_output = map(model_fits, broom::tidy)
+  ) |> 
+  mutate(
+    bb = map(tidy_output, \(df) {
+      b1 = df |> filter(term == "tmin") |> pull(estimate)
+      b2 = df |> filter(term == "prcp") |> pull(estimate)
+      return(b1 / b2)
+    })
+  ) |> 
+  unnest(glance_output, bb) |> 
+  select(.id, r.squared, bb)
+
+```
+Now that we have our 5000 bootstrapped samples, we can plot the distribution of our estimates.
+
+```{r}
+fit_weather |> 
+  ggplot(aes(x = r.squared)) + 
+  geom_density() + 
+  labs(
+    title = "Distribution of estimated r^2 values",
+    x = "r^2",
+    y = "Density"
+  )
+
+fit_weather |> 
+  ggplot(aes(x = bb)) + 
+  geom_density() + 
+  labs(
+    title = "Distribution of estimated beta1/beta2 values",
+    x = "beta1 / beta2",
+    y = "Density"
+  )
+
+
+```
+
+
+Looking at our distribution of $\hat{r^2}$, we can see that it is close to a normal distribution, slightly skewed left with its peak around 0.913. Looking at our $\frac{\hat{\beta_1}}{\hat{\beta_2}}$ distribution, there is a sharp peak near $\frac{\hat{\beta_1}}{\hat{\beta_2}} = 0$ and it extends far into the negative and positive regions. This makes sense because the denominator, $\beta_2$ represents the precipitation fit slope, which can be extremely small and thus produce large ratio values. 
+
+To identify the 2.5% and 97.5% quantiles to create our 95% confidence interval for both $\hat{r^2}$ and $\frac{\hat{\beta_1}}{\hat{\beta_2}}$.
+
+```{r}
+conf_int_table = tibble(
+  #R quared confidence interval
+  rsq_ci_low = fit_weather |> pull(r.squared) |> quantile(0.025),
+  rsq_ci_high = fit_weather |> pull(r.squared) |> quantile(0.975),
+  
+  #beta1 / beta2 confidence interval
+  bb_ci_low = fit_weather |> pull(bb) |> quantile(0.025),
+  bb_ci_high = fit_weather |> pull(bb) |> quantile(0.975)
+)
+
+conf_int_table |> 
+  knitr::kable(
+    digits = 3,
+  )
+
+
+```
+
+
+# Problem 3
+
+We load and clean our dataset: 
+
+```{r}
+birth_data =
+  read_csv(
+    "data/birthweight.csv",
+    na = c("NA", ".", ""),
+    show_col_types = FALSE
+  ) |> 
+  janitor::clean_names() |> 
+  mutate(
+    babysex = factor(babysex, levels = c(1,2), labels = c("Male", "Female")),
+    frace = factor(frace, levels = c(1,2,3,4,8,9), labels = c("White", "Black", "Asian", "Puerto Rican", "Other", "Unknown")),
+    malform = factor(malform, levels = c(0,1), labels = c("absent", "present")),
+    mrace = factor(mrace, levels = c(1,2,3,4,8), labels = c("White", "Black", "Asian", "Puerto Rican", "Other")),
+  )
+  
+```
+We can confirm that there are `r sum(is.na(birth_data))` missing values.
+
+Now that we've formed our cleaned dataset with certain variables transformed into factor types, we can create a regression model for birth weight that uses both the baby's physical characteristics (head circumference and birth length) and the mother's maternal weight history (pre-pregnancy weight and weight gain during pregnancy).
+
+```{r}
+birth_model = birth_data |> 
+  lm(bwt ~ bhead + blength + ppwt + wtgain, data = _)
+
+```
+
+Now that we've created our model, we can show a plot of our residuals against fitted values.
+
+```{r}
+birth_data |> 
+  modelr::add_residuals(birth_model) |> 
+  modelr::add_predictions(birth_model) |> 
+  ggplot(aes(x = pred, y = resid)) + 
+  geom_point(alpha = 0.1) + 
+  labs(
+    title = "Residuals vs. Fitted Values for Birthweight Model",
+    x = "Fitted Birthweight (grams)",
+    y = "Residuals (grams)"
+  )
+
+```
+
+As we can see, the our data centers around resid equal to zero, which is true by definition of residuals. We can see that most values are clumped near prediction between 2000 and 4000, which some outliers outside of those ranges. We can compare this model to the two models we previously defined given in the HW using the `crossv_mc` function. To do this, we need to define our training and test dataset.
+
+```{r}
+set.seed(1)
+cv_df =
+  crossv_mc(birth_data, 100) |> 
+  mutate(
+    train = map(train, as_tibble),
+    test = map(test, as_tibble)
+    ) |> 
+  mutate(
+    birth_model = map(train, \(df) lm(bwt ~ bhead + blength + ppwt + wtgain, data = df)),
+    class_model1 = map(train, \(df) lm(bwt ~ blength + gaweeks, data = df)),
+    class_model2 = map(train, \(df) lm(bwt ~ bhead * blength * babysex, data = df))
+  ) |> 
+  mutate(
+    rmse_birth = map2_dbl(birth_model, test, \(mod, df) rmse(model = mod, data = df)),
+    rmse_model1 = map2_dbl(class_model1, test, \(mod, df) rmse(model = mod, data = df)),
+    rmse_model2 = map2_dbl(class_model2, test, \(mod, df) rmse(model = mod, data = df))
+  )
+  
+cv_df |> 
+  select(starts_with("rmse")) |> 
+  pivot_longer(
+    everything(),
+    names_to = "model", 
+    values_to = "rmse",
+    names_prefix = "rmse_") |> 
+  mutate(model = fct_inorder(model)) |> 
+  ggplot(aes(x = model, y = rmse)) + 
+  geom_violin() + 
+  labs(
+    title = "Cross Refernce Model Comparison for Baby weight",
+    x = "Models",
+    y = "Root Mean Squared error (grams)"
+  )
+```
+
+
+Looking at the model we built compared to the models given in the assignment, we can see that our personal model (denoted birth) greatly outperforms the first model, which used length at birth and gestational age as predictors, and slightly better on average than the second model, which used head circumference, length, sex, and all interactions between those.
+
+
+
+
+
+
+
+
