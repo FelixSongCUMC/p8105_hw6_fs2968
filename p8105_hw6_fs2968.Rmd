@@ -19,6 +19,7 @@ library(mgcv)
 Using the `download.file` function, we can read in our data from the public github address and then use our `read_csv` function to read in the data.
 
 ```{r}
+#Read our crime data, clean and adjust variables to tidy
 crime_data = 
   read_csv(
     "data/homicide-data.csv",
@@ -26,10 +27,12 @@ crime_data =
     show_col_types = FALSE) |> 
   janitor::clean_names() |> 
   mutate(
+    #Create our city-state variable, separated by a comma
     city_state = paste(city, state, sep = ", "),
     solved = str_detect(disposition, "Closed"),
     victim_age = as.numeric(victim_age)
   ) |> 
+  #Filter out wrong cities, and include the specified race and sex
   filter(!(city_state %in% c("Dallas, TX", "Phoenix, AZ", "Kansas City, MO", "Tulsa, AL")), 
          victim_race %in% c("White", "Black"),
          victim_sex %in% c("Male", "Female"))
@@ -41,11 +44,12 @@ crime_data =
 We've now created our dataset, excluding Dallas, Tx; Phoenix, AZ; Kansas City, MO because they do not report victim race and Tulsa, AL because it includes data entry errors. We additionally filtered for victim race to only include white and black and converted victim age to a numeric variable. Now, for the city of Baltimore, MD, we can use the `glm` function to fit a logistic regression with resolved vs unresolved as the outcome and victim age, sex and race as predictors.
 
 ```{r}
+#Fit the crime data to a logistic regression
 fit_logistic = crime_data |> 
   filter(city_state == "Baltimore, MD") |> 
   glm(solved ~ victim_age + victim_sex + victim_race, data = _, family=binomial())
 
-
+#Calculate our OR and show the difference between Male and Female victim solve rates
 fit_logistic |> 
   broom::tidy(conf.int = TRUE) |> 
   mutate(
@@ -62,6 +66,7 @@ fit_logistic |>
 Now we can run `glm` for each city and compare the results for the adjusted Odds Ratio for solving homicides between Male and Female victims. 
 
 ```{r}
+#Do the same calculations for different cities
 fit_logistic_city = crime_data |> 
   nest(data = -city_state) |> 
   mutate(
@@ -77,6 +82,7 @@ fit_logistic_city = crime_data |>
   filter(term == "victim_sexMale") |> 
   select(city_state, OR, OR_low, OR_high, p.value)
 
+#Print results in table
 fit_logistic_city |> 
   arrange(OR) |> 
   knitr::kable(digits = 3)
@@ -88,6 +94,7 @@ fit_logistic_city |>
 We can additionally plot the OR, with the confidence interval as our error bars, in order of OR.
 
 ```{r}
+#Plotting OR per city
 fit_logistic_city |> 
   mutate(city_state = fct_reorder(city_state, OR)) |> 
   ggplot(aes(x = city_state, y = OR)) +
@@ -117,8 +124,10 @@ data("weather_df")
 We generate our simple linear regression with tmax as the response variable and tmin and prcp as the predictors, and we are interested in estimating $\hat{r^2}$ and $\frac{\hat{\beta_1}}{\hat{\beta_2}}$, using 5000 bootstrapped samples.
 
 ```{r}
+#Define number of boostrapped samples
 n = 5000
 
+#Fit model to the bootstrapped samples
 fit_weather = weather_df |> 
   filter(name == "CentralPark_NY") |> 
   modelr::bootstrap(n) |> 
@@ -128,6 +137,7 @@ fit_weather = weather_df |>
     tidy_output = map(model_fits, broom::tidy)
   ) |> 
   mutate(
+    #Calculate the beta1/beta2 term
     bb = map(tidy_output, \(df) {
       b1 = df |> filter(term == "tmin") |> pull(estimate)
       b2 = df |> filter(term == "prcp") |> pull(estimate)
@@ -141,6 +151,7 @@ fit_weather = weather_df |>
 Now that we have our 5000 bootstrapped samples, we can plot the distribution of our estimates.
 
 ```{r}
+#Plot the r squared distribution
 fit_weather |> 
   ggplot(aes(x = r.squared)) + 
   geom_density() + 
@@ -149,7 +160,7 @@ fit_weather |>
     x = "r^2",
     y = "Density"
   )
-
+#plot the beta1/beta2 distribution 
 fit_weather |> 
   ggplot(aes(x = bb)) + 
   geom_density() + 
@@ -168,6 +179,7 @@ Looking at our distribution of $\hat{r^2}$, we can see that it is close to a nor
 To identify the 2.5% and 97.5% quantiles to create our 95% confidence interval for both $\hat{r^2}$ and $\frac{\hat{\beta_1}}{\hat{\beta_2}}$.
 
 ```{r}
+#Print tabel with the confidence intervals for both
 conf_int_table = tibble(
   #R quared confidence interval
   rsq_ci_low = fit_weather |> pull(r.squared) |> quantile(0.025),
@@ -192,6 +204,7 @@ conf_int_table |>
 We load and clean our dataset: 
 
 ```{r}
+#Read in and clean dataset, set certain variables to factor
 birth_data =
   read_csv(
     "data/birthweight.csv",
@@ -212,6 +225,7 @@ We can confirm that there are `r sum(is.na(birth_data))` missing values.
 Now that we've formed our cleaned dataset with certain variables transformed into factor types, we can create a regression model for birth weight that uses both the baby's physical characteristics (head circumference and birth length) and the mother's maternal weight history (pre-pregnancy weight and weight gain during pregnancy). The reason that we choose to include baby's physical factors is because they should be directly correlated with its size, and selecting the mothers weight history could give insight into the baby's body composition.
 
 ```{r}
+#Fit our personal model
 birth_model = birth_data |> 
   lm(bwt ~ bhead + blength + ppwt + wtgain, data = _)
 
@@ -220,6 +234,7 @@ birth_model = birth_data |>
 Now that we've created our model, we can show a plot of our residuals against fitted values.
 
 ```{r}
+#Plot the model with its residuals against fitted values
 birth_data |> 
   modelr::add_residuals(birth_model) |> 
   modelr::add_predictions(birth_model) |> 
@@ -237,9 +252,11 @@ birth_data |>
 As we can see, our data centers around resid equal to zero, which is true by definition of residuals. We can see that most values are clumped near prediction between 2000 and 4000, with some outliers outside of those ranges. In the lower fitted birthweight ranges, we can see residuals start higher and then slope downwards towards the large clump as fitted birthweight increases. We can compare this model to the two models we previously defined given in the HW using the `crossv_mc` function. To do this, we need to define our training and test dataset.
 
 ```{r}
+#Use Cross reference with other two models specified in HW
 set.seed(1)
 cv_df =
   crossv_mc(birth_data, 100) |> 
+  #Create our train and test data
   mutate(
     train = map(train, as_tibble),
     test = map(test, as_tibble)
@@ -249,12 +266,13 @@ cv_df =
     class_model1 = map(train, \(df) lm(bwt ~ blength + gaweeks, data = df)),
     class_model2 = map(train, \(df) lm(bwt ~ bhead * blength * babysex, data = df))
   ) |> 
+  #Calculate RMSE
   mutate(
     rmse_birth = map2_dbl(birth_model, test, \(mod, df) rmse(model = mod, data = df)),
     rmse_model1 = map2_dbl(class_model1, test, \(mod, df) rmse(model = mod, data = df)),
     rmse_model2 = map2_dbl(class_model2, test, \(mod, df) rmse(model = mod, data = df))
   )
-  
+#Plot all three comparing RMSE
 cv_df |> 
   select(starts_with("rmse")) |> 
   pivot_longer(
